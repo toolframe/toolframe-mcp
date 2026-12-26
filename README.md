@@ -41,7 +41,14 @@ and [Reading list](examples/reading-list/README.md) for a runnable MCP App.
 Follow `nextCursor` until absent. Each page contains up to 100 visible items.
 Restart listing when the catalog or your grants change. Resource templates,
 subscriptions, completions and list-change notifications are unsupported.
+
 An Apps host can read `_meta.ui.resourceUri` and display the packaged HTML.
+To request a border and background for one view, set `"prefersBorder": True`
+in the `ui://` resource’s `Resource.data`. Both `resources/list` and
+`resources/read` return `_meta.ui.prefersBorder` for each view. Omitting the
+key or setting it to `False` sends an explicit `false`. The host decides the
+final appearance.
+
 A text client receives the tool's text. Component metadata goes to clients
 and must contain no secrets. Existing business dictionaries retain all keys.
 

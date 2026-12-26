@@ -84,7 +84,7 @@ class Catalog:
                         )
                     meta = {
                         "ui": {
-                            "prefersBorder": False,
+                            "prefersBorder": data.get("prefersBorder", False),
                             "csp": {"connectDomains": [], "resourceDomains": []},
                         }
                     }
