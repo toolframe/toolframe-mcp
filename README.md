@@ -41,7 +41,7 @@ and [Reading list](examples/reading-list/README.md) for a runnable MCP App.
 
 Follow `nextCursor` until absent. Each page contains up to 100 visible items.
 Restart listing when the catalog or your grants change. Resource
-subscriptions, completions and list-change notifications are unsupported.
+subscriptions and completions are unsupported.
 
 For a template such as `notes://items/{id}`, send `notes://items/A%201` to
 `resources/read`. The declared method receives `{"id": "A 1"}`. The response
@@ -59,11 +59,38 @@ final appearance.
 A text client receives the tool's text. Component metadata goes to clients
 and must contain no secrets. Existing business dictionaries retain all keys.
 
-Core checks the current identity on each request. The worker receives an
-opaque reference and uses it for the active catalog. A backend reload with
-the same public descriptors keeps sessions. Reinitialize after a catalog
-change, identity change, session expiry or restart. A lost response does
-not establish whether a write succeeded. Check its outcome before retrying.
+## Follow catalog changes
+
+Use a matching Core and SDK build with live MCP catalog support. With the
+[Streamable HTTP handshake](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports),
+send `initialize` and `notifications/initialized`. Check `listChanged` in
+the tools, resources and prompts capabilities. Keep one `GET /mcp` open with
+`Accept: text/event-stream`, the returned `Mcp-Session-Id`, the negotiated
+`MCP-Protocol-Version` and the same bearer credential when protected.
+Keep sending requests by POST on that session.
+
+| Event | Restart these lists from the first page |
+| --- | --- |
+| `notifications/tools/list_changed` | `tools/list` |
+| `notifications/resources/list_changed` | `resources/list` and `resources/templates/list` |
+| `notifications/prompts/list_changed` | `prompts/list` |
+
+Core checks each request and rechecks the GET credential before a change
+is sent. Only visible descriptor changes trigger events. A successful
+installation, reload, disable or enable can change several lists. Updates
+that only stage a candidate, failed reloads and content-only edits produce
+no event. Clients can read current content directly.
+
+Events are best-effort hints and can coalesce. After a GET disconnect,
+reopen the stream on the same valid session and refresh all lists. There
+is no event replay. Start a new session after a 404, expiry, identity
+change, Core restart or provider replacement. Obtain a valid credential
+after a 401. A lost response can leave a write outcome unknown. Check the
+outcome before retrying. An explicit session DELETE releases its stream.
+
+The SDK's 2026-07-28 protocol uses `subscriptions/listen` for change
+delivery. This provider advertises change events only for handshake
+sessions. Clients using the newer protocol should refresh lists explicitly.
 
 The idle timeout defaults to 1800 seconds. Set a positive finite
 `session_idle_timeout` in `[plugins.mcp.config]` or use the overriding

@@ -22,6 +22,7 @@ PAGE_SIZE = 100
 class Entry:
     owned: OwnedResource
     descriptor: types.Tool | types.Resource | types.ResourceTemplate | types.Prompt
+    signature: str
 
 
 @dataclass(frozen=True)
@@ -124,7 +125,8 @@ class Catalog:
                 )
             if name in group:
                 raise PluginError("duplicate_name", f"Duplicate MCP identifier: {name}")
-            group[name] = Entry(owned, descriptor)
+            wire = descriptor.model_dump(mode="json", by_alias=True, exclude_none=True)
+            group[name] = Entry(owned, descriptor, digest(wire))
         for group in by_owner.values():
             check_links(group)
         check_template_conflicts(assets, templates)
@@ -143,6 +145,19 @@ class Catalog:
             if entry.owned.key in allowed and bind_template(pattern, uri) is not None:
                 return entry
         return None
+
+    def visible(self, allowed):
+        """Compare wire descriptors, excluding generation, epoch and backend content."""
+        keys = frozenset(allowed)
+
+        def descriptors(group):
+            return [item.signature for item in group.values() if item.owned.key in keys]
+
+        return (
+            digest(descriptors(self.tools)),
+            digest([descriptors(self.resources), descriptors(self.templates)]),
+            digest(descriptors(self.prompts)),
+        )
 
     def page(self, entries, allowed, params):
         visible = [entry for entry in entries.values() if entry.owned.key in allowed]
