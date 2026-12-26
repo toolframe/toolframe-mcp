@@ -36,11 +36,18 @@ and [Reading list](examples/reading-list/README.md) for a runnable MCP App.
 | --- | --- |
 | `tools/list` and `tools/call` | Existing `mcp.tool` names, schemas, defaults, JSON results and errors. An explicit `result_format="mcp"` separates text, public structured data and component metadata. |
 | `resources/list` and `resources/read` | Named URIs backed by packaged text, binary assets or a read-only business method. A packaged `ui://` resource belongs to one tool in the same plugin. |
+| `resources/templates/list` | Discover URI templates separately. Read an expanded URI with `resources/read` to call a read-only business method. |
 | `prompts/list` and `prompts/get` | Named prompts with declared string arguments, static messages or a read-only business method. |
 
 Follow `nextCursor` until absent. Each page contains up to 100 visible items.
-Restart listing when the catalog or your grants change. Resource templates,
+Restart listing when the catalog or your grants change. Resource
 subscriptions, completions and list-change notifications are unsupported.
+
+For a template such as `notes://items/{id}`, send `notes://items/A%201` to
+`resources/read`. The declared method receives `{"id": "A 1"}`. The response
+retains the concrete URI and declared MIME type. Use one variable per path
+segment with percent-encoded UTF-8 values. The server never fetches the URI.
+An app with no visible templates returns an empty `resourceTemplates` list.
 
 An Apps host can read `_meta.ui.resourceUri` and display the packaged HTML.
 To request a border and background for one view, set `"prefersBorder": True`

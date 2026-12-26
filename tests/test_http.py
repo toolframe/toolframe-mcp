@@ -290,3 +290,62 @@ async def test_invalid_dynamic_content_does_not_disclose_component_data(gateway)
         response = await rpc(client, auth, method, params)
         assert "COMPONENT_ONLY" not in json.dumps(response)
         assert "error" in response or response["result"]["isError"]
+
+
+async def test_templates_are_separate_paginated_and_scoped(
+    gateway, provider, monkeypatch
+):
+    client, grants, runtime = gateway
+    auth = await initialize(client, "a")
+    empty = (await rpc(client, auth, "resources/templates/list"))["result"]
+    assert empty["resourceTemplates"] == []
+    selected = [
+        owned(
+            name,
+            "mcp.resource_template",
+            name=name,
+            uri_template=f"notes://{name}/{{id}}",
+            description="One note",
+            mime_type="text/plain",
+            service="books.data",
+            method="get",
+        )
+        for name in ("first", "second")
+    ]
+    grants["a"] = [item.key for item in selected]
+    await provider.prepare(selected, "changed")
+    await provider.commit("changed")
+    monkeypatch.setattr("toolframe_mcp.catalog.PAGE_SIZE", 1)
+    auth = await initialize(client, "a")
+    assert not (await rpc(client, auth, "resources/list"))["result"]["resources"]
+    first = (await rpc(client, auth, "resources/templates/list"))["result"]
+    assert first["resourceTemplates"][0]["uriTemplate"] == "notes://first/{id}"
+    assert first["resourceTemplates"][0]["mimeType"] == "text/plain"
+    cursor = {"cursor": first["nextCursor"]}
+    second = (await rpc(client, auth, "resources/templates/list", cursor))["result"]
+    assert second["resourceTemplates"][0]["uriTemplate"] == "notes://second/{id}"
+    assert "nextCursor" not in second
+    uri = "notes://first/%E7%AD%86%20note"
+    runtime.resource_call.side_effect = None
+    runtime.resource_call.return_value = "Note"
+    read = await rpc(client, auth, "resources/read", {"uri": uri})
+    assert read["result"]["contents"] == [
+        {"uri": uri, "mimeType": "text/plain", "text": "Note"}
+    ]
+    runtime.resource_call.assert_awaited_once_with(
+        selected[0].key, "get", {"uri": uri}, epoch="changed", access_context="a"
+    )
+    for invalid in [
+        "notes://first/%2F",
+        "notes://first/..",
+        "notes://first/x?q=1",
+        "notes://first/%FF",
+    ]:
+        assert "error" in await rpc(client, auth, "resources/read", {"uri": invalid})
+    grants["a"] = []
+    assert "error" in await rpc(client, auth, "resources/templates/list", cursor)
+    assert not (await rpc(client, auth, "resources/templates/list"))["result"][
+        "resourceTemplates"
+    ]
+    assert "error" in await rpc(client, auth, "resources/read", {"uri": uri})
+    assert runtime.resource_call.await_count == 1

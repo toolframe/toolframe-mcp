@@ -13,7 +13,7 @@ from mcp import types
 from mcp.server.apps import APP_MIME_TYPE
 from mcp.shared.exceptions import MCPError
 from toolframe_sdk import OwnedResource, PluginError, digest
-from toolframe_sdk.mcp import check_links
+from toolframe_sdk.mcp import bind_template, check_links, check_template_conflicts
 
 PAGE_SIZE = 100
 
@@ -21,7 +21,7 @@ PAGE_SIZE = 100
 @dataclass(frozen=True)
 class Entry:
     owned: OwnedResource
-    descriptor: types.Tool | types.Resource | types.Prompt
+    descriptor: types.Tool | types.Resource | types.ResourceTemplate | types.Prompt
 
 
 @dataclass(frozen=True)
@@ -29,11 +29,12 @@ class Catalog:
     epoch: str | None
     tools: Mapping[str, Entry]
     resources: Mapping[str, Entry]
+    templates: Mapping[str, Entry]
     prompts: Mapping[str, Entry]
 
     @classmethod
     def compile(cls, epoch, resources):
-        tools, assets, prompts = {}, {}, {}
+        tools, assets, templates, prompts = {}, {}, {}, {}
         by_owner = defaultdict(list)
         seen = set()
         for item in resources:
@@ -96,6 +97,16 @@ class Catalog:
                     mime_type=data["mime_type"],
                     meta=meta,
                 )
+            elif resource.kind == "mcp.resource_template":
+                group = templates
+                name = data["uri_template"]
+                descriptor = types.ResourceTemplate(
+                    uri_template=name,
+                    name=data["name"],
+                    title=resource.title or None,
+                    description=data["description"],
+                    mime_type=data["mime_type"],
+                )
             elif resource.kind == "mcp.prompt":
                 group = prompts
                 name = data["name"]
@@ -116,12 +127,22 @@ class Catalog:
             group[name] = Entry(owned, descriptor)
         for group in by_owner.values():
             check_links(group)
+        check_template_conflicts(assets, templates)
         return cls(
             epoch,
             MappingProxyType(tools),
             MappingProxyType(assets),
+            MappingProxyType(templates),
             MappingProxyType(prompts),
         )
+
+    def lookup(self, uri, allowed):
+        if entry := self.resources.get(uri):
+            return entry if entry.owned.key in allowed else None
+        for pattern, entry in self.templates.items():
+            if entry.owned.key in allowed and bind_template(pattern, uri) is not None:
+                return entry
+        return None
 
     def page(self, entries, allowed, params):
         visible = [entry for entry in entries.values() if entry.owned.key in allowed]

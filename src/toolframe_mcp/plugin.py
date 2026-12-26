@@ -94,6 +94,7 @@ class McpProvider(Plugin):
             on_list_tools=self.list_tools,
             on_call_tool=self.call_tool,
             on_list_resources=self.list_resources,
+            on_list_resource_templates=self.list_resource_templates,
             on_read_resource=self.read_resource,
             on_list_prompts=self.list_prompts,
             on_get_prompt=self.get_prompt,
@@ -133,6 +134,7 @@ class McpProvider(Plugin):
         return {
             "runtime": "ready",
             "mcp_contract": 1,
+            "mcp_resource_templates": True,
             "business": "not_provided",
             "http_url": self.server.url if self.server else None,
             "epoch": self.active.epoch,
@@ -183,6 +185,14 @@ class McpProvider(Plugin):
         )
         return types.ListResourcesResult(resources=resources, next_cursor=cursor)
 
+    async def list_resource_templates(self, ctx, params):
+        templates, cursor = self.active.page(
+            self.active.templates, self._access(ctx)[1], params
+        )
+        return types.ListResourceTemplatesResult(
+            resource_templates=templates, next_cursor=cursor
+        )
+
     async def list_prompts(self, ctx, params):
         prompts, cursor = self.active.page(
             self.active.prompts, self._access(ctx)[1], params
@@ -231,17 +241,23 @@ class McpProvider(Plugin):
 
     async def read_resource(self, ctx, params):
         reference, allowed = self._access(ctx)
-        entry = self.active.resources.get(str(params.uri))
-        if not entry or entry.owned.key not in allowed:
+        entry = self.active.lookup(params.uri, allowed)
+        if not entry:
             raise MCPError(-32002, "Resource not found")
         resource = entry.descriptor
         encoding = entry.owned.resource.data.get("encoding", "text")
+        # Core rebinds the concrete URI after checking the live grant and target.
+        arguments = (
+            {"uri": params.uri} if isinstance(resource, types.ResourceTemplate) else {}
+        )
         try:
-            value = validate_content(await self._invoke(entry, reference, {}), encoding)
+            value = validate_content(
+                await self._invoke(entry, reference, arguments), encoding
+            )
         except PluginError:
             raise MCPError(-32002, "Resource unavailable") from None
         fields = {
-            "uri": resource.uri,
+            "uri": params.uri,
             "mime_type": resource.mime_type,
             "meta": resource.meta,
         }
