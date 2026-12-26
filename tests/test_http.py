@@ -211,3 +211,40 @@ async def test_idle_timeout_preserves_inflight_requests_and_delete(gateway):
     assert second != auth
     assert (await client.delete("/mcp", headers=second)).status_code == 200
     await rpc(client, second, "tools/list", status=404)
+
+
+async def test_resource_cursor_and_direct_reads_follow_current_grants(
+    gateway, monkeypatch
+):
+    client, grants, runtime = gateway
+    monkeypatch.setattr("toolframe_mcp.catalog.PAGE_SIZE", 1)
+    auth = await initialize(client, "a")
+    first = (await rpc(client, auth, "resources/list"))["result"]
+    assert [r["uri"] for r in first["resources"]] == [URI]
+    params = {"cursor": first["nextCursor"]}
+    last = (await rpc(client, auth, "resources/list", params))["result"]
+    assert [r["uri"] for r in last["resources"]] == ["books://items/image"]
+    assert "nextCursor" not in last
+
+    grants["a"] = [key for key in grants["a"] if key.endswith("/image")]
+    assert "error" in await rpc(client, auth, "resources/list", params)
+    assert "error" in await rpc(client, auth, "resources/read", {"uri": URI})
+    assert not (await rpc(client, auth, "prompts/list"))["result"]["prompts"]
+    assert not (await rpc(client, auth, "tools/list"))["result"]["tools"]
+    runtime.resource_call.assert_not_called()
+    assert (await rpc(client, auth, "resources/list"))["result"] == last
+
+
+async def test_invalid_dynamic_content_does_not_disclose_component_data(gateway):
+    client, _, runtime = gateway
+    auth = await initialize(client, "a")
+    runtime.resource_call.side_effect = None
+    runtime.resource_call.return_value = {"_meta": {"diagnostic": "COMPONENT_ONLY"}}
+    for method, params in (
+        ("tools/call", {"name": "books__list"}),
+        ("resources/read", {"uri": "books://items/image"}),
+        ("prompts/get", {"name": "ask", "arguments": {"topic": "novels"}}),
+    ):
+        response = await rpc(client, auth, method, params)
+        assert "COMPONENT_ONLY" not in json.dumps(response)
+        assert "error" in response or response["result"]["isError"]
