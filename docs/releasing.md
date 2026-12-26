@@ -40,6 +40,27 @@ The [browser host](../examples/reading-list/README.md#exercise-the-browser-host)
 is a separate end-to-end check with a running Core application. Ordinary CI
 keeps all files on the runner.
 
+### Intel macOS
+
+The Intel macOS launcher supplies a verified `cryptography` 50.0.2 wheel
+for the provider worker. Only Darwin x86_64 requires this version. Without
+the pin, the resolver can prefer a newer PyPI source archive over the
+launcher's wheel.
+
+For local validation, follow Core's [companion guide](https://github.com/toolframe/toolframe-core/blob/main/docs/intel-companion.md#fetch-and-verify)
+and point `TOOLFRAME_WHEELHOUSE` at the directory containing the verified
+wheel. The check requires a binary and verifies its [SHA-256](../scripts/intel-companion.txt)
+in addition to the PyPI hashes in `uv.lock`.
+
+```sh
+export TOOLFRAME_WHEELHOUSE=/path/to/intel-companion
+arch -x86_64 /bin/bash scripts/validate.sh build/validated-intel
+```
+
+This command also works under Rosetta on Apple Silicon. When Core changes
+the companion, update the provider's platform pin, lockfile and wheel hash
+together.
+
 ## Rebuild the example for a consumer
 
 Pin the full MCP Git commit in the consumer. In a checkout of that commit,

@@ -1,6 +1,8 @@
 # Contributing to Toolframe MCP
 
-Use Python 3.14.7 and uv 0.12.8. Run the provider tests from the repository root.
+Use Python 3.14.7 and uv 0.12.8. On [Intel macOS](docs/releasing.md#intel-macos),
+run the package check with the launcher companion wheel. On other platforms,
+run the provider tests from the repository root.
 
 ```sh
 uv sync --locked --no-sources --python 3.14.7

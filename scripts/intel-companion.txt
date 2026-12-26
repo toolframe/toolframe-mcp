@@ -1,0 +1,3 @@
+# The Intel macOS launcher supplies this wheel outside the PyPI index.
+cryptography==50.0.2 ; platform_system == "Darwin" and platform_machine == "x86_64" \
+    --hash=sha256:0cf1fa412b1ad05e98790bc8cb1dc1ff7a7a94a40fe71b8cc6c0810b8ffb97e2
