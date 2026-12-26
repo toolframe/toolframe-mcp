@@ -1,43 +1,76 @@
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/toolframe/toolframe-mcp/main/docs/assets/readme-banner-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/toolframe/toolframe-mcp/main/docs/assets/readme-banner-light.png">
+  <img src="https://raw.githubusercontent.com/toolframe/toolframe-mcp/main/docs/assets/readme-banner-light.png" alt="Toolframe MCP — Core checks a reading list request at /mcp and returns text with an optional app view." width="720">
+</picture>
+</p>
+
 # Toolframe MCP
 
-Expose a Toolframe application's authorized tools, resources, prompts and MCP
-Apps at its existing `/mcp` URL. The `mcp` plugin runs the
+Serve a Toolframe app's tools, resources, prompts and MCP Apps at `/mcp` over
+Streamable HTTP. Core checks access on each request. The `mcp` plugin runs the
 [official Python SDK server](https://github.com/modelcontextprotocol/python-sdk/blob/v2.2.0/docs/advanced/low-level-server.md)
-in a Toolframe worker. Core controls the public listener and access policy.
+in a worker.
 
-## Start with a new app
+[Toolframe Docs](https://toolframe.github.io/toolframe-docs/) · [Examples and guides on GitHub](https://github.com/toolframe/toolframe-mcp#readme)
 
-Use Python 3.14, a Core build with MCP presentation contract 1 and the matching
-Toolframe SDK 0.4.4 wheel. Set `WHEELS` to the absolute directory containing
-those wheels. Build this provider from the repository root.
+## Quick start
 
-```sh
-uv build --no-sources --wheel --out-dir "$WHEELS"
-```
-
-Start Core with `TOOLFRAME_WHEELHOUSE="$WHEELS"`. In a second terminal set
-`APP` to the app home. With the matching Core environment active and no other
-MCP provider enabled, run the following commands.
+Use [uv](https://docs.astral.sh/uv/getting-started/installation/) to start a
+local app with [Toolframe Core](https://github.com/toolframe/toolframe-core#readme)
+0.10.0, Python 3.14 and Toolframe SDK 0.4.4.
 
 ```sh
-toolframe-core --home "$APP" plugin add "$WHEELS/toolframe_mcp-0.1.0-py3-none-any.whl" --enable
-toolframe-core --home "$APP" plugin status mcp --json --check
+uv tool install 'toolframe==0.10.0'
+toolframe --home ./mcp-app init
+toolframe --home ./mcp-app serve
 ```
 
-Connect a Streamable HTTP client to the origin printed by Core plus `/mcp`.
-Use an MCP bearer credential for a protected app. List tools and call an
-authorized operation such as `entry-register__list_entries`. Empty lists are
-valid. See [Switch an existing app](docs/migration.md) for FastMCP deployments
-and [Reading list](examples/reading-list/README.md) for a runnable MCP App.
+In a second terminal, enter the app directory and install the provider.
+Enable only one MCP provider per app. For an app that already uses FastMCP,
+follow the [migration guide](docs/migration.md).
+
+```sh
+cd mcp-app
+toolframe plugin add --enable \
+  'pypi:toolframe-mcp==0.1.0'
+toolframe plugin status mcp --check
+toolframe mcp list --json
+toolframe mcp resource list --json
+toolframe mcp prompt list --json
+```
+
+The lists are empty until a plugin publishes items you can access. After
+installing the [Reading list example](examples/reading-list/README.md),
+run these commands from the app directory to list the tool and get three
+stories with their reading times.
+
+```sh
+toolframe mcp list --json
+printf '%s\n' '{}' |
+  toolframe mcp call \
+    reading-list__list --stdin --json
+```
+
+By default, clients can connect to `http://127.0.0.1:9876/mcp` without a
+key. For a protected app, supply a bearer key to the client or set
+`TOOLFRAME_MCP_KEY` for the CLI process. See
+[Core's MCP access guide](https://github.com/toolframe/toolframe-core/blob/main/docs/mcp-authentication.md).
 
 ## What clients can use
 
-| Operation | Contract |
-| --- | --- |
-| `tools/list` and `tools/call` | Existing `mcp.tool` names, schemas, defaults, JSON results and errors. An explicit `result_format="mcp"` separates text, public structured data and component metadata. |
-| `resources/list` and `resources/read` | Named URIs backed by packaged text, binary assets or a read-only business method. A packaged `ui://` resource belongs to one tool in the same plugin. |
-| `resources/templates/list` | Discover URI templates separately. Read an expanded URI with `resources/read` to call a read-only business method. |
-| `prompts/list` and `prompts/get` | Named prompts with declared string arguments, static messages or a read-only business method. |
+- **Tools.** `tools/list` and `tools/call` preserve `mcp.tool` names, schemas,
+  defaults, JSON results and errors. Set `result_format="mcp"` to separate
+  text, public structured data and component metadata.
+- **Resources.** `resources/list` and `resources/read` expose named URIs backed
+  by packaged text, binary assets or a read-only business method. A packaged
+  `ui://` resource belongs to one tool in the same plugin.
+- **URI templates.** Discover templates with `resources/templates/list`.
+  Pass an expanded URI to `resources/read` to call a read-only business method.
+- **Prompts.** `prompts/list` and `prompts/get` expose named prompts with
+  declared string arguments. Messages can be static or come from a read-only
+  business method.
 
 Follow `nextCursor` until absent. Each page contains up to 100 visible items.
 Restart listing when the catalog or your grants change. Resource
@@ -61,7 +94,7 @@ and must contain no secrets. Existing business dictionaries retain all keys.
 
 ## Follow catalog changes
 
-Use a matching Core and SDK build with live MCP catalog support. With the
+For clients that use the
 [Streamable HTTP handshake](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports),
 send `initialize` and `notifications/initialized`. Check `listChanged` in
 the tools, resources and prompts capabilities. Keep one `GET /mcp` open with
@@ -69,11 +102,12 @@ the tools, resources and prompts capabilities. Keep one `GET /mcp` open with
 `MCP-Protocol-Version` and the same bearer credential when protected.
 Keep sending requests by POST on that session.
 
-| Event | Restart these lists from the first page |
-| --- | --- |
-| `notifications/tools/list_changed` | `tools/list` |
-| `notifications/resources/list_changed` | `resources/list` and `resources/templates/list` |
-| `notifications/prompts/list_changed` | `prompts/list` |
+When a notification arrives, refresh the affected lists from the first page.
+
+- After `notifications/tools/list_changed`, call `tools/list`.
+- After `notifications/resources/list_changed`, call both `resources/list`
+  and `resources/templates/list`.
+- After `notifications/prompts/list_changed`, call `prompts/list`.
 
 Core checks each request and rechecks the GET credential before a change
 is sent. Only visible descriptor changes trigger events. A successful
@@ -99,11 +133,12 @@ The idle timeout defaults to 1800 seconds. Set a positive finite
 
 ## Development
 
-Use a local SDK wheel while developing against unpublished contracts.
+Run the checks from the repository root with Python 3.14 and uv.
 
 ```sh
 uv venv --python 3.14
-uv pip install --python .venv -e . --group dev "$WHEELS"/toolframe_sdk-0.4.4-*.whl
+uv pip install --python .venv \
+  --no-sources -e . --group dev
 .venv/bin/ruff check src tests
 .venv/bin/ruff format --check src tests
 .venv/bin/python -m pytest -q
@@ -112,3 +147,7 @@ uv pip install --python .venv -e . --group dev "$WHEELS"/toolframe_sdk-0.4.4-*.w
 The provider pins `mcp==2.2.0` and has no FastMCP dependency. The tests
 exercise a live private HTTP listener, catalog publication and client sessions.
 The example host separately exercises Core's public URL.
+
+## License
+
+[Apache 2.0](LICENSE), with [NOTICE](NOTICE).
