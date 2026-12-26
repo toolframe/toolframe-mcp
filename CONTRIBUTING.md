@@ -20,7 +20,8 @@ bash scripts/validate.sh build/validated
 Choose a new output directory for each run. The `validate (ubuntu-24.04)` check
 tests the installed wheel, starts the provider from each archive and verifies
 the Reading List example. The output separates the provider archives in `dist/`
-from the example wheel in `example/`.
+from the example wheel in `example/`. See [Releasing toolframe-mcp](docs/releasing.md)
+for commit-pinned rebuilds and publication.
 
 ## Branches and commits
 

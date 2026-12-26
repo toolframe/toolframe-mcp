@@ -14,14 +14,15 @@ work=$(mktemp -d "$root/build/reading-list.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 
 test "$(git -C "$root" rev-parse --verify "$revision^{commit}")" = "$revision"
-git -C "$root" archive "$revision" examples/reading-list | tar -xf - -C "$work"
+git -C "$root" archive "$revision" examples/reading-list scripts/build-constraints.txt |
+  tar -xf - -C "$work"
 (
   cd "$work/examples/reading-list"
   test "pnpm@$(pnpm --version)" = "$(node -p 'require("./package.json").packageManager')"
   pnpm install --frozen-lockfile
   pnpm build
   uv build --no-sources --python 3.14.7 --wheel --no-create-gitignore \
-    --build-constraints "$root/scripts/build-constraints.txt" --require-hashes \
+    --build-constraints "$work/scripts/build-constraints.txt" --require-hashes \
     --out-dir "$work/example"
   unzip -p "$work/example/"*.whl reading_list/list.html | cmp - build/list.html
 )
