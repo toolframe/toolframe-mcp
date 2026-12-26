@@ -80,8 +80,8 @@ the provider archives and PyPI.
 
 ## Configure Trusted Publishing
 
-Create the GitHub environment `pypi` in `toolframe/toolframe-mcp`. Restrict its
-deployments to protected release tags and configure appropriate reviewers.
+Configure the `pypi` environment in `toolframe/toolframe-mcp` to allow
+deployments only from tags matching `v*`.
 Register a [PyPI Trusted Publisher](https://docs.pypi.org/trusted-publishers/using-a-publisher/)
 for `toolframe-mcp`, using a pending publisher for the first release.
 
@@ -96,16 +96,23 @@ Only the publishing job receives `id-token: write`. No API token is needed.
 
 ## Publish and verify
 
-1. Merge the reviewed revision into `main` and confirm that CI and Quality pass.
-2. Tag that commit with exactly `v<project.version>`, for example `v0.1.0`.
-3. Manually dispatch [Publish Python distribution](../.github/workflows/publish.yml)
-   at the tag. A tag push alone never publishes. The workflow checks that the
-   tag still points to the selected commit and that the commit is reachable
-   from `origin/main`.
-4. Review the fresh validation results before approving the `pypi` deployment.
-   The publisher compares the two tagged filenames and SHA-256 hashes with
-   the validation job from the same run and attempt. It uploads only those files.
-5. Confirm that `verify-publication` passes. It checks the exact PyPI release,
+1. Bring the release PR up to date with `main`. Merge it only after CI and
+   [Quality](../.github/workflows/quality.yml) pass on the PR.
+2. Confirm that CI and Quality also pass on the resulting `main` commit.
+   Record its full SHA and check `project.version` in that commit's `pyproject.toml`.
+3. Create and push the exact tag `v<project.version>` on that commit. Verify
+   that the remote tag resolves to the recorded SHA. Pushing a tag alone
+   never publishes.
+4. Manually dispatch [Publish Python distribution](../.github/workflows/publish.yml)
+   at the verified tag. For example, run `gh workflow run publish.yml --ref v0.1.0`
+   from this repository for version `0.1.0`.
+5. The workflow checks the tag against the version and dispatched SHA, verifies
+   that the commit is reachable from `origin/main` and reruns CI. If the `pypi`
+   environment has required reviewers, obtain their approval after validation.
+   The publish job automatically compares the wheel and sdist filenames and
+   SHA-256 hashes with the validation results from the same run and attempt,
+   then uploads both files to PyPI only if they match.
+6. Confirm that `verify-publication` passes. It checks the exact PyPI release,
    downloads both public files and compares their bytes with the validated hashes.
 
 If a check fails after an upload, inspect the files already on PyPI before
