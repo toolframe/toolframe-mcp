@@ -9,12 +9,19 @@ description = "Streamable HTTP MCP provider for Toolframe"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "byfb", email = "62798989+byfb@users.noreply.github.com" }]
 requires-python = ">=3.14"
 dependencies = [
   "toolframe-sdk>=0.4.4,<1",
   "mcp==2.2.0",
   "uvicorn==0.42.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/toolframe/toolframe-mcp"
+Repository = "https://github.com/toolframe/toolframe-mcp"
+Documentation = "https://github.com/toolframe/toolframe-mcp#readme"
+Issues = "https://github.com/toolframe/toolframe-mcp/issues"
 
 [project.entry-points."toolframe.plugins"]
 mcp = "toolframe_mcp.plugin:plugin"
