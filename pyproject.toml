@@ -1,12 +1,12 @@
 [build-system]
-requires = ["hatchling>=1.27,<2"]
+requires = ["hatchling>=1.27,<2", "hatch-fancy-pypi-readme==25.1.0"]
 build-backend = "hatchling.build"
 
 [project]
 name = "toolframe-mcp"
 version = "0.1.0"
 description = "Streamable HTTP MCP provider for Toolframe"
-readme = "README.md"
+dynamic = ["readme"]
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "byfb", email = "62798989+byfb@users.noreply.github.com" }]
@@ -35,14 +35,24 @@ dev = [
   "httpx>=0.28,<1",
   "ruff==0.16.10",
   "packaging>=25",
+  "readme-renderer[md]==46.0",
   "twine==7.0.0",
 ]
+
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+fragments = [{ path = "README.md" }]
+
+# Resolve inline repository links only in the distribution description.
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '(?<!!)(\[[^\]\n]*\]\(\s*<?)(?![A-Za-z][A-Za-z0-9+.-]*:)(?:\./)?(?=[\w.-])'
+replacement = '\1https://github.com/toolframe/toolframe-mcp/blob/main/'
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/toolframe_mcp"]
 
 [tool.hatch.build.targets.sdist]
-include = ["/src/toolframe_mcp/*.py", "/tests/test_*.py"]
+include = ["/README.md", "/src/toolframe_mcp/*.py", "/tests/test_*.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

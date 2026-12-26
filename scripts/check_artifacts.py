@@ -3,17 +3,38 @@
 import hashlib
 import json
 import os
+import re
 import sys
 import tarfile
 import tomllib
 import zipfile
 from email.parser import BytesParser
 from pathlib import Path
+from urllib.parse import unquote, urljoin, urlsplit
 
 from packaging.requirements import Requirement
+from readme_renderer.markdown import render
 
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = "https://github.com/toolframe/toolframe-mcp"
+
+
+def check_readme(source, description):
+    """Compare rendered PyPI HTML, allowing only repository link expansion."""
+
+    def github_link(match):
+        target = match[1]
+        url = urlsplit(target)
+        if url.scheme or target.startswith(("#", "/", "?")):
+            return match[0]
+        path = (ROOT / unquote(url.path)).resolve()
+        assert path.is_relative_to(ROOT) and path.is_file(), target
+        return f'href="{urljoin(REPOSITORY + "/blob/main/", target)}"'
+
+    original = render(source)
+    assert original, "Could not render README.md"
+    expected = re.sub(r'\bhref="([^"]+)"', github_link, original)
+    assert render(description) == expected, "Unexpected PyPI description or links"
 
 
 def check_metadata(data, project):
@@ -21,6 +42,11 @@ def check_metadata(data, project):
     assert metadata["Name"] == project["name"] == "toolframe-mcp"
     assert metadata["Version"] == project["version"]
     assert metadata["Requires-Python"] == project["requires-python"]
+    assert metadata["Description-Content-Type"] == "text/markdown"
+    check_readme(
+        (ROOT / "README.md").read_text(encoding="utf-8"),
+        metadata.get_payload(decode=True).decode("utf-8"),
+    )
     assert metadata["License-Expression"] == "Apache-2.0"
     assert set(metadata.get_all("License-File")) == {"LICENSE", "NOTICE"}
     assert metadata["Author-email"] == "byfb <62798989+byfb@users.noreply.github.com>"

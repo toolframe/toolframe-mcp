@@ -24,6 +24,12 @@ bytes. The check starts the installed provider in separate wheel and sdist
 environments, runs pytest against the installed wheel and validates the package
 metadata, source files, Apache license, notice and Twine rendering.
 
+Keep links to repository files relative in `README.md`. The Hatch metadata
+hook expands inline links to GitHub's `blob/main/` URLs for PyPI. The check
+renders both archive descriptions with `readme-renderer` and compares them
+to the original Markdown, allowing only those link changes. The sdist keeps
+the original README.
+
 | Output | Use |
 | --- | --- |
 | `build/validated/dist/` | Provider wheel and sdist for PyPI |
