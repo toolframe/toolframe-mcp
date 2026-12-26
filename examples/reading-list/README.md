@@ -7,15 +7,23 @@ plugin exposes no write operation.
 
 ## Install the example
 
-Use the [provider setup](../../README.md) on a disposable loopback app.
-From this directory, set `WHEELS` to the same absolute wheel directory
-and `APP` to the app home. Use pnpm 11 and Python 3.14.
+Start a disposable app on `127.0.0.1` with
+[Toolframe MCP](../../README.md) 0.1.0 and Core 0.10.0. If the app uses
+FastMCP, [switch providers](../../docs/migration.md) first.
+
+This example ships as source in this repository. From `examples/reading-list`,
+use pnpm 11, Python 3.14 and uv. Set `APP` to the absolute app home.
+The commands default to the native launcher. For the virtual environment
+in the migration guide, set `TF="$NEXT/bin/toolframe-core"` first.
 
 ```sh
+TF=${TF:-toolframe}
 pnpm install --frozen-lockfile
 pnpm build
-uv build --wheel --out-dir "$WHEELS"
-toolframe-core --home "$APP" plugin add "$WHEELS/toolframe_example_reading_list-0.1.0-py3-none-any.whl" --enable
+OUT=$(mktemp -d "$PWD/build/wheels.XXXXXXXX")
+uv build --python 3.14 --wheel --out-dir "$OUT"
+"$TF" --home "$APP" plugin add "$OUT"/*.whl --enable
+"$TF" --home "$APP" plugin status reading-list --check
 ```
 
 The build bundles the Apps SDK and the component into one UTF-8 file.
@@ -27,21 +35,33 @@ The worker checks the packaged assets before publication.
 | `reading-list.read` | Read `reading://list/guide`, `reading://list/sample` and `reading://list/summary`. Get `explore` or `discuss` with a `topic` string. |
 | Both `reading-list.read` and `reading-list.preview` | Also call `reading-list__list` with `{}` and read `ui://reading-list/list.html`. |
 
+For protected MCP, issue a disposable key with both grants after enabling
+the plugin. Supply it as `TOOLFRAME_MCP_KEY` for the CLI and as `MCP_BEARER`
+for the browser host. Inject it only into the relevant process. Leave both
+variables unset for public MCP.
+
+```sh
+"$TF" --home "$APP" mcp resource read reading://list/summary --json
+printf '%s\n' '{"topic":"water"}' | "$TF" --home "$APP" mcp prompt get discuss --stdin --json
+printf '%s\n' '{}' | "$TF" --home "$APP" mcp call reading-list__list --stdin --json
+```
+
+Expect `3 stories`, a prompt about water and a list of three books.
+
 The [plugin definition](src/reading_list/__init__.py) shows static and dynamic
-sources. The [view](view.js) uses the
-[MCP Apps SDK](https://modelcontextprotocol.io/extensions/apps/build).
-A host without context updates can still display the list.
+sources. The [view](view.js) and [browser host](host.mjs) use the MCP Apps
+SDK. A host without context updates can still display the list.
 
 ## Exercise the browser host
 
-Set `MCP_URL` to the running app's loopback endpoint. On protected apps,
-supply `MCP_BEARER` through your environment using a disposable key with both
-grants. The host uses the credential only for the MCP connection. Install
-Playwright's Chromium and recording support with `pnpm exec playwright install chromium`
-or use an installed Chrome channel with Playwright's video encoder available.
+Export `MCP_URL` with the running app's loopback origin plus `/mcp`, for example
+`http://127.0.0.1:9876/mcp`. The host uses the credential only for the MCP
+connection. Install Playwright's Chromium and recording support with
+`pnpm exec playwright install chromium`. To use an installed Chrome instead,
+set `CHROME_CHANNEL=chrome` and keep Playwright's video encoder available.
 
 ```sh
-MCP_URL=http://127.0.0.1:19467/mcp CHROME_CHANNEL=chrome pnpm test:host
+pnpm test:host
 ```
 
 The test host obtains the descriptor, resource and result through Streamable
@@ -55,3 +75,13 @@ and an event trace in `build/host/` or `CAPTURE_DIR`. It checks that the
 selected row updates model context once, the frame resizes, and neither a
 network request nor another tool call follows the selection. This tests the
 included host. Other clients choose whether to render Apps.
+
+## Remove the example
+
+```sh
+"$TF" --home "$APP" plugin disable reading-list --json
+"$TF" --home "$APP" plugin remove reading-list --json
+```
+
+Refresh the tool, resource and prompt lists to confirm the example is gone.
+Revoke any disposable key and clear it from the client environment.

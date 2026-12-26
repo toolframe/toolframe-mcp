@@ -1,186 +1,253 @@
 # Switch an existing app from FastMCP to Toolframe MCP
 
-Use this procedure when the app already has `[plugins.fastmcp]`, including
-apps created from an Entry Register template that selects FastMCP. Existing
-apps keep that choice until an operator changes the configuration. The
-destination is the same public `/mcp` endpoint. Each restart interrupts
-requests and requires clients to initialize new sessions.
+Upgrading Core leaves FastMCP in place. Keep it for tools, or switch to the
+`mcp` plugin for resources, prompts and MCP Apps. Both providers use the
+same public `/mcp` URL. Enable only one at a time. Clients must initialize a
+new session after each restart.
 
-Rehearse on an isolated copy first. Allow a maintenance window for worker
-preparation, checks and a possible restore. Pause writes and credential
-changes until you accept the new deployment. A snapshot restore loses changes
-made after the snapshot, including revocations. If writes must continue,
-arrange a consistent recovery and reconciliation plan before proceeding.
+This walkthrough keeps the original app home and the published Entry Register
+0.4.2 plugin. The business package, records and tool name stay the same.
 
-## 1. Record the current deployment
+| Checkpoint | Core | Core's Toolframe SDK | Active provider |
+| --- | --- | --- | --- |
+| Existing app | 0.9.1 | 0.4.3 | `toolframe-fastmcp==0.3.2` |
+| Core upgrade | 0.10.0 | 0.4.4 | `toolframe-fastmcp==0.3.2` |
+| Optional switch | 0.10.0 | 0.4.4 | `toolframe-mcp==0.1.0` |
 
-Use absolute paths. Set `APP` to the existing home, `PREVIOUS` to its Core
-virtual environment, `OLD_WHEELS` to its original wheel directory, `WHEELS`
-to a separate directory for the new builds, `NEXT` to a new virtual
-environment and `BACKUP` to a new private directory outside the app. Use the
-same user, runtime settings, service environment and home throughout. Run
-checks from a second terminal while Core is serving.
+## 1. Prepare a separate Core environment
+
+Rehearse on an isolated deployment first. These commands use uv, Python 3.14
+and the `toolframe-core` executable. Use a terminal for the server and a
+second for checks. Set the same absolute paths in both.
+
+| Variable | Path |
+| --- | --- |
+| `APP` | Existing application home |
+| `PREVIOUS` | Original Core virtual environment |
+| `NEXT` | New virtual environment outside the app home |
+| `RECOVERY` | Unused directory name beside the app home |
+
+Preserve the service account, startup options, environment and secret
+sources. If the original service uses the native launcher, keep it installed
+and use that command in place of `"$PREVIOUS/bin/toolframe-core"` for the
+baseline and rollback.
+
+Install the new host and its MCP client from PyPI. Core installs the provider
+in a separate worker with the Python MCP SDK 2.2.0 when you select it in step 4.
 
 ```sh
-"$PREVIOUS/bin/toolframe-core" --home "$APP" status --json
-"$PREVIOUS/bin/toolframe-core" --home "$APP" plugin status fastmcp --json --check
-shasum -a 256 "$OLD_WHEELS"/*.whl
+uv venv --python 3.14 "$NEXT"
+uv pip install --python "$NEXT" 'toolframe-core[mcp]==0.10.0' 'toolframe-sdk==0.4.4'
+"$NEXT/bin/toolframe-core" --version
 ```
 
-Keep the output private. Record the application ID, origin, enabled plugins,
-current candidates and artifact hashes in `toolframe.lock`, active MCP
-provider, dependency graph, bindings, required capabilities, access mode and
-auth provider. Inspect the service environment, plugin overrides and FastMCP
-dotenv settings. Record the effective idle timeout. Preserve the previous
-environment, original wheels, external secrets and startup options.
+### Optional clean rehearsal
 
-Initialize a client, list tools and compare a known read with the Dashboard.
-For Entry Register use `entry-register__list_entries` with `{}`. Save expected
-names, schemas, results and denial behavior with a permitted key and a key
-without read access. Keep bearer values out of transcripts. Check public
-access only on a disposable deployment configured for it.
+Skip this section for an existing app. For a fresh demo, choose unused
+`PREVIOUS` and `APP` paths and set `PORT` to a free loopback port.
 
-Stop Core gracefully with Ctrl+C in the serving terminal and wait for the
-workers to exit. Back up all state together. The following commands assume
-a local filesystem and a home with all four entries.
+```sh
+uv venv --python 3.14 "$PREVIOUS"
+uv pip install --python "$PREVIOUS" 'toolframe-core==0.9.1' 'toolframe-sdk==0.4.3'
+"$PREVIOUS/bin/toolframe-core" --home "$APP" init --template entry-register --host 127.0.0.1 --port "$PORT"
+"$PREVIOUS/bin/toolframe-core" --home "$APP" serve
+```
+
+The recipe resolves compatible releases. Check `toolframe.toml` for
+`pypi:toolframe-demo-entry-register==0.4.2` and `pypi:toolframe-fastmcp==0.3.2`.
+Open the Dashboard at the origin printed by Core and add **Sample A** with
+value **12**.
+
+To rehearse protected MCP on this demo, first enable the key provider.
+
+```sh
+"$PREVIOUS/bin/toolframe-core" --home "$APP" plugin add 'pypi:toolframe-mcp-auth==0.3.2' --enable
+```
+
+On the Dashboard's **MCP keys** page, create two short-lived keys. Under
+**Business permissions**, select only `entry-register.read` for one key and
+only `entry-register.write` for the other. Choose **Generate key** and save
+each key securely when shown. MCP stays public until you open **MCP access
+policy**, select **protected** and choose **Save MCP access policy**.
+Revoke both keys when the rehearsal ends.
+
+For scripted setup, send JSON POST requests to
+`/_toolframe/v1/mcp-auth/{action}` with the management token as the bearer
+credential. Keep request headers and the `create` response out of logs.
+
+| Action | JSON body and result |
+| --- | --- |
+| `create` | Send `label`, a `scopes` array and a future `expires_at` in Unix seconds for each key. Store the one-time `token` securely and keep `key.id` for revocation. |
+| `catalog` | Send `{}` and read `revision`. |
+| `policy` | Send `mode` set to `"protected"` and `expected_revision` set to that revision. |
+| `revoke` | After rehearsal, send each key's `id` to revoke it. |
+
+## 2. Record the baseline and back up the stopped app
+
+Pause writes, configuration changes and credential changes. With Core 0.9.1
+running, wait for the workers to start and check readiness.
+
+```sh
+"$PREVIOUS/bin/toolframe-core" --home "$APP" status --check --json
+"$PREVIOUS/bin/toolframe-core" --home "$APP" plugin status fastmcp --check --json
+"$PREVIOUS/bin/toolframe-core" --home "$APP" plugin status entry-register --check --json
+```
+
+Record the application ID, origin, bindings, required capabilities, MCP
+access mode and auth provider. Save each active plugin's `artifact_hash`
+from `plugins.<id>.current_candidate` in `toolframe.lock`. Record the effective
+FastMCP idle timeout, including service and dotenv overrides. Keep these
+records private.
+
+### Check management and MCP access separately
+
+Management commands use local control or the app's management token.
+An MCP key grants no management access. A management token or Dashboard
+sign-in cannot authenticate a protected MCP client. Protecting MCP leaves
+Dashboard and public HTTP access policies unchanged.
+
+- **Public MCP** is the recipe default. Leave `TOOLFRAME_MCP_KEY` unset.
+  Public mode ignores bearer grants. Keep the existing policy during the move.
+- **Protected MCP** requires a valid bearer credential on every request.
+  Inject an existing key with `entry-register.read` into
+  `TOOLFRAME_MCP_KEY` for the client process only. Keep keys out of command
+  arguments, transcripts and logs.
+
+Use the **0.10.0 client** even while 0.9.1 serves the app. It opens a fresh
+Streamable HTTP connection to the running app for each command. Core 0.9.1
+has no `mcp` subcommand.
+
+```sh
+"$NEXT/bin/toolframe-core" --home "$APP" mcp list --json
+"$NEXT/bin/toolframe-core" --home "$APP" mcp describe entry-register__list_entries --json
+printf '%s\n' '{}' | "$NEXT/bin/toolframe-core" --home "$APP" mcp call entry-register__list_entries --stdin --json
+```
+
+Record the tool name, schema, default limit of 50 and result. Match a known
+row to the Dashboard. Record the displayed total separately because the
+Dashboard can include more rows than the MCP result.
+
+In protected mode, repeat with the restricted key. The list must omit the tool
+and the call must return `mcp_tool_unavailable`. Without a key, listing must
+fail with `mcp_authentication` (HTTP 401).
+
+### Back up the entire home
+
+Stop Core with Ctrl+C and wait for the workers to exit. Keep clients
+disconnected except for verification. For a regular local directory, run
+these commands from outside `APP`. Stop if the backup fails.
 
 ```sh
 umask 077
-mkdir "$BACKUP"
-cp -Rp "$APP/toolframe.toml" "$APP/toolframe.lock" "$APP/.toolframe" "$APP/data" "$BACKUP/"
+mkdir "$RECOVERY" && cp -Rp "$APP" "$RECOVERY/original"
 ```
 
-Capture any external database, object store or credential store at the same
-recovery point using its own backup mechanism. Restrict access to all copies.
-Keep the original paths for restoration. Worker environments can contain
-absolute paths.
+Check that the copy includes `toolframe.toml`, `toolframe.lock`, `.toolframe/`
+and `data/`. Protect the backup as a secret. Snapshot external databases,
+object stores, linked data and credential stores at the same recovery point.
+Keep the freeze until verification finishes. A restore can lose later writes
+and undo revocations.
 
-## 2. Check Core with FastMCP still selected
+## 3. Upgrade Core with FastMCP still enabled
 
-Use Python 3.14. The example starts from published Core 0.9.1, Toolframe SDK
-0.4.3 and `toolframe-fastmcp` 0.3.2. The destination uses the **local Core
-0.9.1 build with MCP presentation contract 1**, Toolframe SDK 0.4.4 and
-`toolframe-mcp` 0.1.0 with `mcp==2.2.0`. Verify the local Core wheel against
-its build manifest. The published Core wheel has the same version and lacks
-that contract. Keep one matching SDK wheel in the new wheel directory. Retain
-the original business wheels and their hashes.
+Keep `toolframe.toml` unchanged. Start the new Core against the original home.
 
 ```sh
-shasum -a 256 "$WHEELS"/*.whl
-uv venv --python 3.14 "$NEXT"
-uv pip install --python "$NEXT" "$WHEELS"/toolframe_core-0.9.1-*.whl "$WHEELS"/toolframe_sdk-0.4.4-*.whl
-TOOLFRAME_WHEELHOUSE="$WHEELS" "$NEXT/bin/toolframe-core" --home "$APP" serve
+"$NEXT/bin/toolframe-core" --home "$APP" serve
 ```
 
-Leave the original plugin configuration in place. Check the old provider
-and repeat the client and Dashboard checks. Resolve any discrepancy before
-changing providers. Do not enable plugins using the new declarations yet.
+In the second terminal, run the checks below and repeat the MCP and Dashboard
+checks from step 2.
 
 ```sh
-"$NEXT/bin/toolframe-core" --home "$APP" status --json
-"$NEXT/bin/toolframe-core" --home "$APP" plugin status fastmcp --json --check
+"$NEXT/bin/toolframe-core" --home "$APP" status --check --json
+"$NEXT/bin/toolframe-core" --home "$APP" plugin status fastmcp --check --json
+"$NEXT/bin/toolframe-core" --home "$APP" context --tool entry-register__list_entries --json
 ```
 
-## 3. Switch providers while stopped
+Expect `presentations.mcp.plugin_id` to be `fastmcp`. The management
+`context` shows the published tool and its required scopes. Check each
+client's effective grants with `mcp list`. Retained workers may still use
+their locked SDK 0.4.3. Compare the business artifact hashes and records
+before proceeding. If a check fails, restore the backup in step 5. If the
+checks pass and you are keeping FastMCP, resume writes and finish here.
 
-Stop Core again. Edit `toolframe.toml` manually. Replace only the old provider
-tables. For example, the following app has a 300-second idle timeout.
+## 4. Switch the provider while stopped
 
-```toml
-[plugins.fastmcp]
-source = "wheel:/absolute/path/to/old/toolframe_fastmcp-0.3.2-py3-none-any.whl"
-enabled = true
-
-[plugins.fastmcp.config]
-session_idle_timeout = 300
-```
-
-Use the actual absolute path of the verified new wheel in the replacement.
+Stop Core again. In `toolframe.toml`, replace the entire `[plugins.fastmcp]`
+section and any `[plugins.fastmcp.config]` table with the following provider.
+Include the config table only if you want a custom timeout. This example
+preserves 300 seconds.
 
 ```toml
 [plugins.mcp]
-source = "wheel:/absolute/path/to/new/toolframe_mcp-0.1.0-py3-none-any.whl"
+source = "pypi:toolframe-mcp==0.1.0"
 enabled = true
 
 [plugins.mcp.config]
 session_idle_timeout = 300
 ```
 
-- `fastmcp` and `mcp` are distinct plugin IDs. `plugin update --source`
-  targets one ID and cannot rename it. Enable only one MCP provider.
-- Update explicit dependencies, bindings, capability references and scripts
-  that select the old plugin ID. Keep the provider kind `mcp`, business
-  resource keys, methods and grants unchanged. If a dependency requires the
-  old ID and cannot be rebound, stop here and restore the old configuration.
+- The plugin IDs differ. `plugin update --source` cannot rename a plugin.
+  In `required_capabilities`, change any explicit `"plugin:fastmcp"` to
+  `"plugin:mcp"`. Leave `"entry-register/mcp.tool/list_entries"` unchanged.
+  Review bindings, dependencies and scripts that select the old ID. Keep
+  FastMCP if a dependency requires it.
 - Replace `TOOLFRAME_PLUGIN__FASTMCP__SESSION_IDLE_TIMEOUT` with
   `TOOLFRAME_PLUGIN__MCP__SESSION_IDLE_TIMEOUT` in the service environment.
-  If the previous value came from `FASTMCP_HTTP_SESSION_IDLE_TIMEOUT`, put
-  the effective value in the new TOML table. The new override takes priority
-  over TOML. The default is 1800 seconds.
-- Preserve `[application]`, `[mcp_access]`, the auth plugin, keys, storage,
-  public origin and gateway configuration. Keep original wheel sources for
-  all other plugins. Core reconciles the lock on startup. Leave recorded
-  hashes, worker environments and caches under Core's control.
+  It overrides TOML. If the old value came from
+  `FASTMCP_HTTP_SESSION_IDLE_TIMEOUT`, copy the effective seconds into TOML.
+  Toolframe MCP ignores `FASTMCP_*` settings and defaults to 1800 seconds.
+- Preserve `[application]`, `[mcp_access]`, the auth provider, grants, storage,
+  gateway, business sources and resource keys. Leave `toolframe.lock` and
+  worker environments to Core.
+
+Start Core, then run the status commands in the second terminal.
 
 ```sh
-TOOLFRAME_WHEELHOUSE="$WHEELS" "$NEXT/bin/toolframe-core" --home "$APP" serve
+"$NEXT/bin/toolframe-core" --home "$APP" serve
 ```
-
-## 4. Verify before resuming writes
 
 ```sh
-"$NEXT/bin/toolframe-core" --home "$APP" status --json
-"$NEXT/bin/toolframe-core" --home "$APP" plugin status mcp --json --check
+"$NEXT/bin/toolframe-core" --home "$APP" status --check --json
+"$NEXT/bin/toolframe-core" --home "$APP" plugin status mcp --check --json
+"$NEXT/bin/toolframe-core" --home "$APP" plugin status entry-register --check --json
 ```
 
-Require a ready app with the same ID and one active MCP provider, `mcp`.
-Compare the selected business artifact hashes with the saved values. Use
-fresh sessions at the original URL. Compare tool names, default arguments,
-results, expected errors, Dashboard records and totals. Check that the
-original allowed and denied identities still behave as expected. For a
-protected app, a missing credential must fail.
+Require a ready app with the original ID and `presentations.mcp.plugin_id`
+set to `mcp`. Status may still list an inactive `fastmcp` record. Repeat the
+MCP and Dashboard checks from step 2 at the original URL with fresh sessions.
+Compare business hashes, records, totals, schemas, results and access decisions.
+Entry Register still publishes just its existing tool. Resume writes only
+after these checks pass.
 
-Only after this comparison, optionally add the
-[reading-list example](../examples/reading-list/README.md) on the rehearsal
-app. Use a disposable grant for its two scopes. Verify the resource reads,
-prompt messages, tool result, context update and text fallback. Remove the
-example before rollback or after rehearsal.
+On a disposable rehearsal app, you can now try the
+[reading list](../examples/reading-list/README.md). Remove it and revoke its
+test keys afterward. Withdraw any declarations that require the new provider
+before returning to FastMCP.
 
-```sh
-"$NEXT/bin/toolframe-core" --home "$APP" plugin disable reading-list --json
-"$NEXT/bin/toolframe-core" --home "$APP" plugin remove reading-list --json
-```
+## 5. Restore Core 0.9.1 and FastMCP
 
-Refresh the client and confirm the example's tool, resources and prompts
-are gone. Revoke disposable credentials. Other new declarations also require
-a compatible provider. Withdraw them before returning to FastMCP.
-
-## 5. Roll back
-
-Roll back if readiness, authorization, tool behavior, app identity, business
-hashes or data differ unexpectedly. Stop Core and keep clients disconnected.
-The following restore assumes the write freeze still holds, a complete
-backup, and `SAVED` set to a new private directory on the same filesystem
-outside the app. Keep any additional home files with the stopped copy and
-restore required deployment files alongside the four entries below.
+If a checkpoint fails, keep writes paused and stop Core. Confirm the backup
+is complete and `$RECOVERY/switched` does not exist. Move the stopped home
+aside and restore the complete copy at its original path. Worker environments
+may contain absolute paths.
 
 ```sh
 umask 077
-mv "$APP" "$SAVED"
-mkdir "$APP"
-cp -Rp "$BACKUP/toolframe.toml" "$BACKUP/toolframe.lock" "$BACKUP/.toolframe" "$BACKUP/data" "$APP/"
+mv "$APP" "$RECOVERY/switched" && cp -Rp "$RECOVERY/original" "$APP"
 ```
 
-Restore matching external state and the original environment overrides.
-Remove the new timeout override. Start the previous Core environment with
-the original wheel directory.
+After a successful copy, restore matching external state and the previous
+service environment, including the old timeout overrides. Remove the new MCP
+override. Reconcile any writes and credential changes since the snapshot,
+especially revocations, before reopening access.
 
 ```sh
-TOOLFRAME_WHEELHOUSE="$OLD_WHEELS" "$PREVIOUS/bin/toolframe-core" --home "$APP" serve
+"$PREVIOUS/bin/toolframe-core" --home "$APP" serve
 ```
 
-Repeat the checks in step 1 with newly initialized clients. Confirm the app
-ID, FastMCP selection, original grants, Dashboard data and tool results.
-Resume writes only after checking any changes since the backup, especially
-credential revocations. Keep the stopped copy private until recovery has been
+Repeat the readiness, MCP and Dashboard checks in step 2 with fresh sessions.
+Confirm the app ID, FastMCP selection, grants, business hashes and records
+before resuming writes. Keep the stopped copy private until recovery is
 confirmed.
