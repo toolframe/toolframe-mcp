@@ -3,13 +3,24 @@
 Use Python 3.14.7 and uv 0.12.8. Run the provider tests from the repository root.
 
 ```sh
-uv venv --python 3.14.7
-uv pip install --python .venv --no-sources -e . --group dev
-.venv/bin/python -m pytest -q
+uv sync --locked --no-sources --python 3.14.7
+uv run --locked --no-sources python -m pytest -q
 ```
 
 The HTTP tests start private loopback listeners on dynamically assigned ports.
-They need no running Toolframe application.
+They need no running Toolframe application. For a complete package check,
+install Node.js 24.22.1 with Corepack, then run the same validation as
+[CI](.github/workflows/ci.yml).
+
+```sh
+corepack enable pnpm
+bash scripts/validate.sh build/validated
+```
+
+Choose a new output directory for each run. The `validate (ubuntu-24.04)` check
+tests the installed wheel, starts the provider from each archive and verifies
+the Reading List example. The output separates the provider archives in `dist/`
+from the example wheel in `example/`.
 
 ## Branches and commits
 
@@ -34,5 +45,5 @@ uvx prek==0.5.5 run --all-files
 The hooks check the current branch, Python lint and formatting, and the commit
 message. They leave files unchanged. The [Quality workflow](.github/workflows/quality.yml)
 checks the PR source branch, title and incoming commits. It checks the branch and
-new commits again on pushes to `main`. Its required check names are
+new commits again on pushes to `main`. Its check names are
 `branch-policy`, `code-quality` and `commit-policy`.

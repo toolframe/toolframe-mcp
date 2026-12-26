@@ -29,11 +29,26 @@ Issues = "https://github.com/toolframe/toolframe-mcp/issues"
 mcp = "toolframe_mcp.plugin:plugin"
 
 [dependency-groups]
-dev = ["pytest>=8,<10", "pytest-asyncio>=1,<2", "ruff>=0.12,<1", "httpx>=0.28,<1"]
+dev = [
+  "pytest>=8,<10",
+  "pytest-asyncio>=1,<2",
+  "httpx>=0.28,<1",
+  "ruff==0.16.10",
+  "packaging>=25",
+  "twine==7.0.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/toolframe_mcp"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src/toolframe_mcp/*.py", "/tests/test_*.py"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["scripts"]
 
 [tool.ruff]
 target-version = "py314"
