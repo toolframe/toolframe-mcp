@@ -1,0 +1,18 @@
+{
+  "name": "toolframe-reading-list-example",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.18.0",
+  "scripts": {
+    "build": "node build.mjs",
+    "test:host": "node host.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@modelcontextprotocol/core": "^2.6.0",
+    "@modelcontextprotocol/ext-apps": "2.2.0",
+    "esbuild": "0.28.2",
+    "playwright": "1.66.1",
+    "zod": "^4.6.7"
+  }
+}

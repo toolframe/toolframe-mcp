@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Toolframe test host</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #fdfcf8;
+      color: #212825;
+      font:
+        15px system-ui,
+        sans-serif;
+    }
+    main {
+      max-width: 700px;
+      margin: 0 auto;
+      padding: 0 26px;
+    }
+    header {
+      display: flex;
+      gap: 9px;
+      align-items: center;
+      color: #58615f;
+      font-weight: 500;
+      font-size: 14px;
+      padding: 22px 6px;
+      border-bottom: 1px solid #8884;
+      margin-bottom: 25px;
+    }
+    svg {
+      width: 22px;
+      height: 22px;
+      stroke: #23805e;
+    }
+    iframe {
+      width: 100%;
+      height: 1px;
+      border: 0;
+      display: block;
+    }
+    section {
+      margin: 24px 6px 0;
+      border-top: 1px solid #8884;
+      padding: 18px 0;
+    }
+    h2 {
+      font-size: 13px;
+      font-weight: 600;
+      color: #626b67;
+      margin: 0 0 8px;
+    }
+    output {
+      line-height: 1.55;
+    }
+    pre {
+      font:
+        16px/2 ui-monospace,
+        monospace;
+      white-space: pre-wrap;
+    }
+    @media (prefers-color-scheme: dark) {
+      body {
+        color: #f0f2ef;
+        background: #1b2020;
+      }
+      header,
+      h2 {
+        color: #b9c2bf;
+      }
+      svg {
+        stroke: #81d9b6;
+      }
+    }
+    #pointer {
+      position: fixed;
+      z-index: 1;
+      pointer-events: none;
+      width: 22px;
+      height: 22px;
+      border-radius: 100%;
+      border: 2px solid #0d7358;
+      background: #9ef7dd88;
+      transform: translate(-50%, -50%);
+      left: -40px;
+      top: -40px;
+    }
+  </style>
+  <main>
+    <header>
+      <svg viewBox="0 0 24 24" fill="none" stroke-width="1.7">
+        <path d="M4 3h16q2 0 2 2v11q0 2-2 2h-9l-6 4v-4H4q-2 0-2-2V5q0-2 2-2Z" />
+        <path d="M6 8h12M6 13h8" /></svg
+      ><span>Toolframe · MCP Apps test host</span>
+    </header>
+    <iframe
+      title="Reading list"
+      sandbox="allow-scripts"
+      referrerpolicy="no-referrer"
+    ></iframe>
+    <section>
+      <h2>Model context</h2>
+      <output>No story selected</output>
+    </section>
+  </main>
+  <div id="pointer"></div>
+</html>

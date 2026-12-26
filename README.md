@@ -1,0 +1,73 @@
+# Toolframe MCP
+
+Expose a Toolframe application's authorized tools, resources, prompts and MCP
+Apps at its existing `/mcp` URL. The `mcp` plugin runs the
+[official Python SDK server](https://github.com/modelcontextprotocol/python-sdk/blob/v2.2.0/docs/advanced/low-level-server.md)
+in a Toolframe worker. Core controls the public listener and access policy.
+
+## Start with a new app
+
+Use Python 3.14, a Core build with MCP presentation contract 1 and the matching
+Toolframe SDK 0.4.4 wheel. Set `WHEELS` to the absolute directory containing
+those wheels. Build this provider from the repository root.
+
+```sh
+uv build --no-sources --wheel --out-dir "$WHEELS"
+```
+
+Start Core with `TOOLFRAME_WHEELHOUSE="$WHEELS"`. In a second terminal set
+`APP` to the app home. With the matching Core environment active and no other
+MCP provider enabled, run the following commands.
+
+```sh
+toolframe-core --home "$APP" plugin add "$WHEELS/toolframe_mcp-0.1.0-py3-none-any.whl" --enable
+toolframe-core --home "$APP" plugin status mcp --json --check
+```
+
+Connect a Streamable HTTP client to the origin printed by Core plus `/mcp`.
+Use an MCP bearer credential for a protected app. List tools and call an
+authorized operation such as `entry-register__list_entries`. Empty lists are
+valid. See [Switch an existing app](docs/migration.md) for FastMCP deployments
+and [Reading list](examples/reading-list/README.md) for a runnable MCP App.
+
+## What clients can use
+
+| Operation | Contract |
+| --- | --- |
+| `tools/list` and `tools/call` | Existing `mcp.tool` names, schemas, defaults, JSON results and errors. An explicit `result_format="mcp"` separates text, public structured data and component metadata. |
+| `resources/list` and `resources/read` | Named URIs backed by packaged text, binary assets or a read-only business method. A packaged `ui://` resource belongs to one tool in the same plugin. |
+| `prompts/list` and `prompts/get` | Named prompts with declared string arguments, static messages or a read-only business method. |
+
+Follow `nextCursor` until absent. Each page contains up to 100 visible items.
+Restart listing when the catalog or your grants change. Resource templates,
+subscriptions, completions and list-change notifications are unsupported.
+An Apps host can read `_meta.ui.resourceUri` and display the packaged HTML.
+A text client receives the tool's text. Component metadata goes to clients
+and must contain no secrets. Existing business dictionaries retain all keys.
+
+Core checks the current identity on each request. The worker receives an
+opaque reference and uses it for the active catalog. A backend reload with
+the same public descriptors keeps sessions. Reinitialize after a catalog
+change, identity change, session expiry or restart. A lost response does
+not establish whether a write succeeded. Check its outcome before retrying.
+
+The idle timeout defaults to 1800 seconds. Set a positive finite
+`session_idle_timeout` in `[plugins.mcp.config]` or use the overriding
+`TOOLFRAME_PLUGIN__MCP__SESSION_IDLE_TIMEOUT`. The provider does not read
+`FASTMCP_*` settings.
+
+## Development
+
+Use a local SDK wheel while developing against unpublished contracts.
+
+```sh
+uv venv --python 3.14
+uv pip install --python .venv -e . --group dev "$WHEELS"/toolframe_sdk-0.4.4-*.whl
+.venv/bin/ruff check src tests
+.venv/bin/ruff format --check src tests
+.venv/bin/python -m pytest -q
+```
+
+The provider pins `mcp==2.2.0` and has no FastMCP dependency. The tests
+exercise a live private HTTP listener, catalog publication and client sessions.
+The example host separately exercises Core's public URL.

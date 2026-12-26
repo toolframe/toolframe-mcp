@@ -1,0 +1,213 @@
+"""Real HTTP handshakes, credential isolation and idle expiry."""
+
+import asyncio
+import json
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+from test_catalog import owned, ui
+from toolframe_sdk import PluginError, RuntimeContext
+
+from toolframe_mcp.plugin import McpProvider, plugin
+
+URI = "ui://books/index.html"
+
+
+def context(timeout=30):
+    return RuntimeContext(
+        None, plugin_id="mcp", generation="g", config={"session_idle_timeout": timeout}
+    )
+
+
+@pytest.mark.parametrize("value", [0, -2, True, None, float("nan"), float("inf"), "1"])
+async def test_invalid_timeout(value):
+    with pytest.raises(PluginError, match="finite"):
+        await McpProvider(context(value)).activate()
+
+
+@pytest.fixture
+async def gateway():
+    selected = [
+        owned("list", ui_uri=URI, result_format="mcp"),
+        ui(),
+        owned(
+            "ask",
+            "mcp.prompt",
+            name="ask",
+            description="Review",
+            arguments=[{"name": "topic", "required": True, "description": "Topic"}],
+            messages=[{"role": "user", "text": "Review {topic}"}],
+        ),
+        owned(
+            "image",
+            "mcp.resource",
+            name="image",
+            description="Cover",
+            uri="books://items/image",
+            mime_type="application/octet-stream",
+            encoding="base64",
+            path="cover.bin",
+        ),
+    ]
+    grants = {"a": [i.key for i in selected], "b": []}
+
+    async def verify(token, *, epoch):
+        if token not in grants:
+            raise PluginError("forbidden", "No live request")
+        return {
+            "principal": {"credential_id": token, "scopes": []},
+            "issuer": "core",
+            "resources": grants[token],
+        }
+
+    async def call(key, method, payload, *, epoch, access_context):
+        assert epoch == "test" and access_context == "a"
+        if key.endswith("/ask"):
+            return [{"role": "user", "text": "Review " + payload["topic"]}]
+        if key.endswith("/view"):
+            return "<main>Books</main>"
+        if key.endswith("/image"):
+            return "AP8="
+        return {
+            "text": "Books",
+            "structuredContent": {"books": []},
+            "_meta": {"marker": "ONLY_HERE"},
+        }
+
+    runtime = context(0.55)
+    runtime.mcp_access = AsyncMock(side_effect=verify)
+    runtime.resource_call = AsyncMock(side_effect=call)
+    provider = McpProvider(runtime)
+    await provider.prepare(selected, "test")
+    await provider.commit("test")
+    await provider.activate()
+    try:
+        async with httpx.AsyncClient(
+            base_url=provider.server.url, trust_env=False
+        ) as client:
+            yield client, grants, runtime
+    finally:
+        await provider.dispose()
+
+
+def headers(identity):
+    return {
+        "Authorization": "Bearer " + identity,
+        "Accept": "application/json, text/event-stream",
+    }
+
+
+async def rpc(client, auth, method, params=None, status=200):
+    response = await client.post(
+        "/mcp",
+        headers=auth,
+        json={"jsonrpc": "2.0", "method": method, "id": 1, "params": params or {}},
+    )
+    assert response.status_code == status
+    if status != 200:
+        return None
+    if method == "initialize":
+        auth.update(
+            {
+                "Mcp-Session-Id": response.headers["mcp-session-id"],
+                "MCP-Protocol-Version": "2025-11-25",
+            }
+        )
+        r = await client.post(
+            "/mcp",
+            headers=auth,
+            json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+        )
+        assert r.status_code == 202
+    return next(
+        json.loads(line[6:])
+        for line in response.text.splitlines()
+        if line.startswith("data: ")
+    )
+
+
+async def initialize(client, identity):
+    auth = headers(identity)
+    result = await rpc(
+        client,
+        auth,
+        "initialize",
+        {
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": {"name": "test", "version": "1"},
+        },
+    )
+    caps = result["result"]["capabilities"]
+    assert all(group in caps for group in ("resources", "prompts", "tools"))
+    assert not caps["resources"]["subscribe"] and "completions" not in caps
+    return auth
+
+
+async def test_unauthorized_requests_and_key_swap(gateway):
+    client, grants, runtime = gateway
+    assert plugin.id == plugin.provider_kind == "mcp"
+    for auth in ({}, headers("forged")):
+        await rpc(client, auth, "tools/list", status=401)
+    a = await initialize(client, "a")
+    b = await initialize(client, "b")
+    await rpc(client, a | headers("b"), "resources/list", status=404)
+    for name in ["tools", "resources", "prompts"]:
+        assert (await rpc(client, b, name + "/list"))["result"][name] == []
+    assert "error" in await rpc(client, b, "resources/read", {"uri": URI})
+    assert "error" in await rpc(
+        client, b, "prompts/get", {"name": "ask", "arguments": {"topic": "x"}}
+    )
+    assert (await rpc(client, b, "tools/call", {"name": "books__list"}))["result"][
+        "isError"
+    ]
+    runtime.resource_call.assert_not_called()
+    del grants["a"]
+    for method in ("GET", "POST", "DELETE"):
+        assert (await client.request(method, "/mcp", headers=a)).status_code == 401
+
+
+async def test_all_six_operations_and_metadata(gateway, caplog):
+    client, _, runtime = gateway
+    auth = await initialize(client, "a")
+    tool = (await rpc(client, auth, "tools/list"))["result"]["tools"][0]
+    assert tool["_meta"]["ui"]["resourceUri"] == URI
+    result = (await rpc(client, auth, "tools/call", {"name": tool["name"]}))["result"]
+    assert result.pop("_meta") == {"marker": "ONLY_HERE"}
+    assert "ONLY_HERE" not in json.dumps(result) + caplog.text
+    listed = (await rpc(client, auth, "resources/list"))["result"]["resources"]
+    assert listed[0]["mimeType"] == "text/html;profile=mcp-app"
+    for item, field in zip(listed, ("text", "blob"), strict=True):
+        contents = (await rpc(client, auth, "resources/read", {"uri": item["uri"]}))[
+            "result"
+        ]["contents"]
+        assert field in contents[0]
+    assert (await rpc(client, auth, "prompts/list"))["result"]["prompts"][0][
+        "arguments"
+    ][0]["required"]
+    assert "error" in await rpc(client, auth, "prompts/get", {"name": "ask"})
+    reply = await rpc(
+        client, auth, "prompts/get", {"name": "ask", "arguments": {"topic": "time"}}
+    )
+    assert reply["result"]["messages"][0]["content"]["text"] == "Review time"
+    assert runtime.resource_call.await_count == 4
+
+
+async def test_idle_timeout_preserves_inflight_requests_and_delete(gateway):
+    client, _, runtime = gateway
+    auth = await initialize(client, "a")
+
+    async def slow(*args, **kwargs):
+        await asyncio.sleep(0.85)
+        return {"text": "Done", "structuredContent": {}, "_meta": {}}
+
+    runtime.resource_call.side_effect = slow
+    assert "result" in await rpc(client, auth, "tools/call", {"name": "books__list"})
+    assert "result" in await rpc(client, auth, "tools/list")
+    await asyncio.sleep(0.9)
+    await rpc(client, auth, "tools/list", status=404)
+    second = await initialize(client, "a")
+    assert second != auth
+    assert (await client.delete("/mcp", headers=second)).status_code == 200
+    await rpc(client, second, "tools/list", status=404)

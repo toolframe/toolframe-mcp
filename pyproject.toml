@@ -1,0 +1,30 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "toolframe-mcp"
+version = "0.1.0"
+description = "Streamable HTTP MCP provider for Toolframe"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.14"
+dependencies = [
+  "toolframe-sdk>=0.4.4,<1",
+  "mcp==2.2.0",
+  "uvicorn==0.42.0",
+]
+
+[project.entry-points."toolframe.plugins"]
+mcp = "toolframe_mcp.plugin:plugin"
+
+[dependency-groups]
+dev = ["pytest>=8,<10", "pytest-asyncio>=1,<2", "ruff>=0.12,<1", "httpx>=0.28,<1"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+target-version = "py314"
