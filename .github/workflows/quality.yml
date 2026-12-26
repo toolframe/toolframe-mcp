@@ -47,16 +47,19 @@ jobs:
         with:
           version: '0.12.8'
           enable-cache: false
-      - name: Check the PR title and every incoming commit
+      - name: Check the PR title, default squash subject and every incoming commit
         shell: bash
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             printf '%s\n' "$PR_TITLE" > "$RUNNER_TEMP/title"
             uvx commit-check==2.18.3 --message "$RUNNER_TEMP/title"
+            printf '%s (#%s)\n' "$PR_TITLE" "$PR_NUMBER" > "$RUNNER_TEMP/squash-subject"
+            uvx commit-check==2.18.3 --message "$RUNNER_TEMP/squash-subject"
           fi
           if [[ "$BASE_SHA" =~ ^0+$ ]]; then
             git rev-list "$HEAD_SHA" > "$RUNNER_TEMP/commits"
