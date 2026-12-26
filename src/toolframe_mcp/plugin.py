@@ -8,7 +8,6 @@ from math import isfinite
 
 from jsonschema.exceptions import ValidationError
 from mcp import types
-from mcp.server import Server
 from mcp.server.apps import EXTENSION_ID
 from mcp.server.auth.provider import AccessToken
 from mcp.server.auth.settings import AuthSettings
@@ -30,6 +29,7 @@ from toolframe_sdk.mcp import (
 )
 
 from .catalog import Catalog
+from .changes import MAX_SESSIONS, CatalogServer, ListChanges
 
 
 def _json(value):
@@ -76,6 +76,7 @@ class McpProvider(Plugin):
         self.active = Catalog.compile(None, [])
         self.staged: dict[str, Catalog] = {}
         self.server = None
+        self.changes = None
 
     async def activate(self):
         timeout = self.context.config.get("session_idle_timeout", 1800)
@@ -88,15 +89,22 @@ class McpProvider(Plugin):
             raise PluginError(
                 "invalid_config", "Expected a positive, finite session idle timeout"
             )
-        server = Server(
+        self.changes = ListChanges(self, timeout)
+        server = CatalogServer(
             "Toolframe",
             version="0.1.0",
             on_list_tools=self.list_tools,
             on_call_tool=self.call_tool,
             on_list_resources=self.list_resources,
+            on_list_resource_templates=self.list_resource_templates,
             on_read_resource=self.read_resource,
             on_list_prompts=self.list_prompts,
             on_get_prompt=self.get_prompt,
+        )
+        server.add_notification_handler(
+            "notifications/initialized",
+            types.NotificationParams,
+            self.changes.initialized,
         )
         server.extensions[EXTENSION_ID] = {}
         # The SDK owns the HTTP lifecycle and credential-bound sessions. This
@@ -105,16 +113,19 @@ class McpProvider(Plugin):
             auth=AuthSettings(issuer_url="http://127.0.0.1", resource_server_url=None),
             token_verifier=self,
             session_idle_timeout=timeout,
+            max_sessions=MAX_SESSIONS,
         )
-        self.server = HttpServer(app)
+        self.server = HttpServer(self.changes.wrap(app))
         await self.server.start()
 
     async def verify_token(self, token):
-        epoch = self.active.epoch
         try:
-            decision = await self.context.mcp_access(token, epoch=epoch)
+            return await self.resolve_token(token, self.active.epoch)
         except PluginError:
             return None
+
+    async def resolve_token(self, token, epoch):
+        decision = await self.context.mcp_access(token, epoch=epoch)
         actor = decision["principal"]
         identity = actor.get("credential_id") or "public"
         return AccessToken(
@@ -124,6 +135,7 @@ class McpProvider(Plugin):
             scopes=list(actor["scopes"]),
             claims={
                 "iss": decision["issuer"],
+                "expires_at": actor.get("expires_at"),
                 "epoch": epoch,
                 "resources": decision["resources"],
             },
@@ -133,6 +145,8 @@ class McpProvider(Plugin):
         return {
             "runtime": "ready",
             "mcp_contract": 1,
+            "mcp_resource_templates": True,
+            "mcp_list_changed": True,
             "business": "not_provided",
             "http_url": self.server.url if self.server else None,
             "epoch": self.active.epoch,
@@ -140,6 +154,8 @@ class McpProvider(Plugin):
 
     async def dispose(self):
         try:
+            if self.changes:
+                await self.changes.close()
             if self.server:
                 await self.server.close()
         finally:
@@ -157,6 +173,11 @@ class McpProvider(Plugin):
         if epoch not in self.staged:
             raise PluginError("unknown_epoch", "Unknown staged catalog")
         self.active = self.staged.pop(epoch)
+        return {"epoch": epoch}
+
+    async def published(self, epoch):
+        if self.changes:
+            self.changes.published(epoch)
         return {"epoch": epoch}
 
     async def abort(self, epoch):
@@ -182,6 +203,14 @@ class McpProvider(Plugin):
             self.active.resources, self._access(ctx)[1], params
         )
         return types.ListResourcesResult(resources=resources, next_cursor=cursor)
+
+    async def list_resource_templates(self, ctx, params):
+        templates, cursor = self.active.page(
+            self.active.templates, self._access(ctx)[1], params
+        )
+        return types.ListResourceTemplatesResult(
+            resource_templates=templates, next_cursor=cursor
+        )
 
     async def list_prompts(self, ctx, params):
         prompts, cursor = self.active.page(
@@ -231,17 +260,23 @@ class McpProvider(Plugin):
 
     async def read_resource(self, ctx, params):
         reference, allowed = self._access(ctx)
-        entry = self.active.resources.get(str(params.uri))
-        if not entry or entry.owned.key not in allowed:
+        entry = self.active.lookup(params.uri, allowed)
+        if not entry:
             raise MCPError(-32002, "Resource not found")
         resource = entry.descriptor
         encoding = entry.owned.resource.data.get("encoding", "text")
+        # Core rebinds the concrete URI after checking the live grant and target.
+        arguments = (
+            {"uri": params.uri} if isinstance(resource, types.ResourceTemplate) else {}
+        )
         try:
-            value = validate_content(await self._invoke(entry, reference, {}), encoding)
+            value = validate_content(
+                await self._invoke(entry, reference, arguments), encoding
+            )
         except PluginError:
             raise MCPError(-32002, "Resource unavailable") from None
         fields = {
-            "uri": resource.uri,
+            "uri": params.uri,
             "mime_type": resource.mime_type,
             "meta": resource.meta,
         }

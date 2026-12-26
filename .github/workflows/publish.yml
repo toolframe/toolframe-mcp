@@ -1,0 +1,82 @@
+name: Publish Python distribution
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-mcp-pypi
+  cancel-in-progress: false
+
+jobs:
+  release-tag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require the exact version tag on a commit reachable from main
+        run: python3 -I scripts/check_release.py tag
+
+  validate:
+    needs: release-tag
+    uses: ./.github/workflows/ci.yml
+    with:
+      retain-distributions: true
+
+  publish:
+    needs: [release-tag, validate]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/toolframe-mcp/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: mcp-dist-${{ github.run_id }}-${{ github.run_attempt }}
+          path: dist/
+      - name: Match filenames and SHA-256 hashes to this validation
+        env:
+          EXPECTED_HASHES: ${{ needs.validate.outputs.distribution-sha256 }}
+        run: |
+          python3 -I - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+
+          stem = "toolframe_mcp-" + os.environ["GITHUB_REF_NAME"].removeprefix("v")
+          names = {stem + "-py3-none-any.whl", stem + ".tar.gz"}
+          paths = list(Path("dist").iterdir())
+          if {p.name for p in paths} != names or any(p.is_symlink() or not p.is_file() for p in paths):
+              raise SystemExit("Expected only the tagged provider wheel and sdist")
+          actual = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+          if actual != json.loads(os.environ["EXPECTED_HASHES"]):
+              raise SystemExit("Files differ from this run's validated distributions")
+          PY
+      - name: Publish with PyPI Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
+        with:
+          packages-dir: dist/
+          repository-url: https://upload.pypi.org/legacy/
+
+  verify-publication:
+    needs: [validate, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Download and verify the public wheel and sdist
+        env:
+          EXPECTED_HASHES: ${{ needs.validate.outputs.distribution-sha256 }}
+        run: python3 -I scripts/check_release.py pypi

@@ -27,7 +27,12 @@ async def test_invalid_timeout(value):
 
 
 @pytest.fixture
-async def gateway():
+def provider():
+    return McpProvider(context(0.55))
+
+
+@pytest.fixture
+async def gateway(provider):
     selected = [
         owned("list", ui_uri=URI, result_format="mcp"),
         ui(),
@@ -62,10 +67,10 @@ async def gateway():
         }
 
     async def call(key, method, payload, *, epoch, access_context):
-        assert epoch == "test" and access_context == "a"
+        assert epoch == provider.active.epoch and access_context == "a"
         if key.endswith("/ask"):
             return [{"role": "user", "text": "Review " + payload["topic"]}]
-        if key.endswith("/view"):
+        if key.endswith(("/view", "-view")):
             return "<main>Books</main>"
         if key.endswith("/image"):
             return "AP8="
@@ -75,10 +80,9 @@ async def gateway():
             "_meta": {"marker": "ONLY_HERE"},
         }
 
-    runtime = context(0.55)
+    runtime = provider.context
     runtime.mcp_access = AsyncMock(side_effect=verify)
     runtime.resource_call = AsyncMock(side_effect=call)
-    provider = McpProvider(runtime)
     await provider.prepare(selected, "test")
     await provider.commit("test")
     await provider.activate()
@@ -194,6 +198,44 @@ async def test_all_six_operations_and_metadata(gateway, caplog):
     assert runtime.resource_call.await_count == 4
 
 
+async def test_each_app_keeps_its_border_preference_across_reload(gateway, provider):
+    client, grants, _ = gateway
+    for epoch, framed in [("first", True), ("second", False)]:
+        selected = []
+        expected = {}
+        for name, settings, border in [
+            ("plain", {"prefersBorder": False}, False),
+            ("detail", {"prefersBorder": framed}, framed),
+            ("default", {}, False),
+        ]:
+            uri = f"ui://books/{name}.html"
+            data = ui().resource.data | {"uri": uri, "name": name} | settings
+            selected.append(owned(name, ui_uri=uri, result_format="mcp"))
+            selected.append(owned(f"{name}-view", "mcp.resource", **data))
+            expected[uri] = border
+        grants["a"] = [item.key for item in selected]
+        await provider.prepare(selected, epoch)
+        await provider.commit(epoch)
+        auth = await initialize(client, "a")
+        tools = (await rpc(client, auth, "tools/list"))["result"]["tools"]
+        assert [tool["_meta"]["ui"] for tool in tools] == [
+            {"resourceUri": uri} for uri in expected
+        ]
+        call = await rpc(client, auth, "tools/call", {"name": "books__detail"})
+        assert call["result"]["content"][0]["text"] == "Books"
+        listed = (await rpc(client, auth, "resources/list"))["result"]["resources"]
+        assert [item["uri"] for item in listed] == list(expected)
+        for item in listed:
+            uri = item["uri"]
+            read = await rpc(client, auth, "resources/read", {"uri": uri})
+            (content,) = read["result"]["contents"]
+            assert content["text"] == "<main>Books</main>"
+            assert content["_meta"] == item["_meta"]
+            metadata = item["_meta"]["ui"]
+            assert metadata["prefersBorder"] is expected[uri]
+            assert metadata["csp"] == {"connectDomains": [], "resourceDomains": []}
+
+
 async def test_idle_timeout_preserves_inflight_requests_and_delete(gateway):
     client, _, runtime = gateway
     auth = await initialize(client, "a")
@@ -248,3 +290,62 @@ async def test_invalid_dynamic_content_does_not_disclose_component_data(gateway)
         response = await rpc(client, auth, method, params)
         assert "COMPONENT_ONLY" not in json.dumps(response)
         assert "error" in response or response["result"]["isError"]
+
+
+async def test_templates_are_separate_paginated_and_scoped(
+    gateway, provider, monkeypatch
+):
+    client, grants, runtime = gateway
+    auth = await initialize(client, "a")
+    empty = (await rpc(client, auth, "resources/templates/list"))["result"]
+    assert empty["resourceTemplates"] == []
+    selected = [
+        owned(
+            name,
+            "mcp.resource_template",
+            name=name,
+            uri_template=f"notes://{name}/{{id}}",
+            description="One note",
+            mime_type="text/plain",
+            service="books.data",
+            method="get",
+        )
+        for name in ("first", "second")
+    ]
+    grants["a"] = [item.key for item in selected]
+    await provider.prepare(selected, "changed")
+    await provider.commit("changed")
+    monkeypatch.setattr("toolframe_mcp.catalog.PAGE_SIZE", 1)
+    auth = await initialize(client, "a")
+    assert not (await rpc(client, auth, "resources/list"))["result"]["resources"]
+    first = (await rpc(client, auth, "resources/templates/list"))["result"]
+    assert first["resourceTemplates"][0]["uriTemplate"] == "notes://first/{id}"
+    assert first["resourceTemplates"][0]["mimeType"] == "text/plain"
+    cursor = {"cursor": first["nextCursor"]}
+    second = (await rpc(client, auth, "resources/templates/list", cursor))["result"]
+    assert second["resourceTemplates"][0]["uriTemplate"] == "notes://second/{id}"
+    assert "nextCursor" not in second
+    uri = "notes://first/%E7%AD%86%20note"
+    runtime.resource_call.side_effect = None
+    runtime.resource_call.return_value = "Note"
+    read = await rpc(client, auth, "resources/read", {"uri": uri})
+    assert read["result"]["contents"] == [
+        {"uri": uri, "mimeType": "text/plain", "text": "Note"}
+    ]
+    runtime.resource_call.assert_awaited_once_with(
+        selected[0].key, "get", {"uri": uri}, epoch="changed", access_context="a"
+    )
+    for invalid in [
+        "notes://first/%2F",
+        "notes://first/..",
+        "notes://first/x?q=1",
+        "notes://first/%FF",
+    ]:
+        assert "error" in await rpc(client, auth, "resources/read", {"uri": invalid})
+    grants["a"] = []
+    assert "error" in await rpc(client, auth, "resources/templates/list", cursor)
+    assert not (await rpc(client, auth, "resources/templates/list"))["result"][
+        "resourceTemplates"
+    ]
+    assert "error" in await rpc(client, auth, "resources/read", {"uri": uri})
+    assert runtime.resource_call.await_count == 1
