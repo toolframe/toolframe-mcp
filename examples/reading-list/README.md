@@ -13,8 +13,8 @@ FastMCP, [switch providers](../../docs/migration.md) first.
 
 This example ships as source in this repository. From `examples/reading-list`,
 use pnpm 11, Python 3.14 and uv. Set `APP` to the absolute app home.
-The commands default to the native launcher. For the virtual environment
-in the migration guide, set `TF="$NEXT/bin/toolframe-core"` first.
+The commands default to the native launcher. If you followed the migration
+guide, set `TF="$NEW"` in the same shell before running them.
 
 ```sh
 TF=${TF:-toolframe}
