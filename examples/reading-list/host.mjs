@@ -47,7 +47,7 @@ const script = (
   })
 ).outputFiles[0].text;
 const browser = await chromium.launch({
-  channel: process.env.CHROME_CHANNEL || undefined,
+  channel: process.env.CHROME_CHANNEL || "chromium",
 });
 const evidence = { requests, captures: [] };
 
@@ -148,6 +148,11 @@ async function run(html, result, theme, record) {
       loaded.height,
     );
     capture.narrow = await page.locator("iframe").boundingBox();
+    // Let the child paint at the new height before capturing its bottom edge.
+    await row.evaluate(async () => {
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+    });
     await page.screenshot({ path: resolve(output, theme + "-narrow.png") });
   }
   evidence.captures.push(capture);

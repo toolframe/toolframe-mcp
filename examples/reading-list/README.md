@@ -56,9 +56,10 @@ SDK. A host without context updates can still display the list.
 
 Export `MCP_URL` with the running app's loopback origin plus `/mcp`, for example
 `http://127.0.0.1:9876/mcp`. The host uses the credential only for the MCP
-connection. Install Playwright's Chromium and recording support with
-`pnpm exec playwright install chromium`. To use an installed Chrome instead,
-set `CHROME_CHANNEL=chrome` and keep Playwright's video encoder available.
+connection. The resize checks run headlessly in Playwright's full Chromium
+browser by default. Install it and the video encoder with
+`pnpm exec playwright install chromium`. To use an installed Chrome, set
+`CHROME_CHANNEL=chrome` and keep Playwright's video encoder available.
 
 ```sh
 pnpm test:host
