@@ -16,41 +16,81 @@ This walkthrough keeps the original app home and the published Entry Register
 
 ## 1. Prepare a separate Core environment
 
-Rehearse on an isolated deployment first. These commands use uv, Python 3.14
-and the `toolframe-core` executable. Use a terminal for the server and a
-second for checks. Set the same absolute paths in both.
+Rehearse on an isolated deployment first. Use uv and Python 3.14. Keep the
+original installation, service account, startup options and secret sources
+available for rollback. Use one terminal for the server and one for checks.
+Set the same absolute paths in both.
 
 | Variable | Path |
 | --- | --- |
 | `APP` | Existing application home |
-| `PREVIOUS` | Original Core virtual environment |
+| `PREVIOUS` | Environment for the 0.9.1 command |
 | `NEXT` | New virtual environment outside the app home |
 | `RECOVERY` | Unused directory name beside the app home |
 
-Preserve the service account, startup options, environment and secret
-sources. If the original service uses the native launcher, keep it installed
-and use that command in place of `"$PREVIOUS/bin/toolframe-core"` for the
-baseline and rollback.
+Choose **one** setup below. Install once, then set `OLD` and `NEW` in both
+terminals to the executables for your platform.
 
-Install the new host and its MCP client from PyPI. Core installs the provider
-in a separate worker with the Python MCP SDK 2.2.0 when you select it in step 4.
+### Intel macOS
+
+Use two native launchers in separate, new directories outside `APP`. The
+launcher verifies the Intel `cryptography` wheel and makes it available to
+the MCP client and plugin workers. Use it for `serve` as well as the client.
+Skip the direct Core installation below, which can trigger a source build.
 
 ```sh
+uv venv --python 3.14 "$PREVIOUS"
+uv pip install --python "$PREVIOUS" 'toolframe==0.9.1'
 uv venv --python 3.14 "$NEXT"
-uv pip install --python "$NEXT" 'toolframe-core[mcp]==0.10.0' 'toolframe-sdk==0.4.4'
-"$NEXT/bin/toolframe-core" --version
+uv pip install --python "$NEXT" 'toolframe==0.10.0'
+OLD="$PREVIOUS/bin/toolframe"
+NEW="$NEXT/bin/toolframe"
 ```
 
-### Optional clean rehearsal
+Keep an existing app's `toolframe.lock` and `.toolframe/` intact for the
+upgrade and rollback. Before creating a fresh 0.9.1 demo or rebuilding its
+FastMCP worker, check `rustc --version` and `cargo --version`. FastMCP can
+select `aiofile` 3.14.0, which requires `caio` 1.0.0. That release has no
+Intel Mac wheel, so building it from source requires Rust and Cargo.
 
-Skip this section for an existing app. For a fresh demo, choose unused
-`PREVIOUS` and `APP` paths and set `PORT` to a free loopback port.
+### Other platforms
+
+Keep the original Core environment. **Only for a fresh rehearsal**, create
+`PREVIOUS` at an unused path first.
 
 ```sh
 uv venv --python 3.14 "$PREVIOUS"
 uv pip install --python "$PREVIOUS" 'toolframe-core==0.9.1' 'toolframe-sdk==0.4.3'
-"$PREVIOUS/bin/toolframe-core" --home "$APP" init --template entry-register --host 127.0.0.1 --port "$PORT"
-"$PREVIOUS/bin/toolframe-core" --home "$APP" serve
+```
+
+Install the new host and its MCP client from PyPI. If the original service
+uses a native launcher, set `OLD` to its existing executable instead.
+
+```sh
+uv venv --python 3.14 "$NEXT"
+uv pip install --python "$NEXT" 'toolframe-core[mcp]==0.10.0' 'toolframe-sdk==0.4.4'
+OLD="$PREVIOUS/bin/toolframe-core"
+NEW="$NEXT/bin/toolframe-core"
+```
+
+### Check both versions
+
+Expect 0.9.1 and 0.10.0, respectively. Core installs the new provider in a
+separate worker with the Python MCP SDK 2.2.0 when you select it in step 4.
+
+```sh
+"$OLD" --version
+"$NEW" --version
+```
+
+### Optional clean rehearsal
+
+Skip this section for an existing app. For a fresh demo, choose an unused
+`APP` path and set `PORT` to a free loopback port.
+
+```sh
+"$OLD" --home "$APP" init --template entry-register --host 127.0.0.1 --port "$PORT"
+"$OLD" --home "$APP" serve
 ```
 
 The recipe resolves compatible releases. Check `toolframe.toml` for
@@ -61,7 +101,7 @@ value **12**.
 To rehearse protected MCP on this demo, first enable the key provider.
 
 ```sh
-"$PREVIOUS/bin/toolframe-core" --home "$APP" plugin add 'pypi:toolframe-mcp-auth==0.3.2' --enable
+"$OLD" --home "$APP" plugin add 'pypi:toolframe-mcp-auth==0.3.2' --enable
 ```
 
 On the Dashboard's **MCP keys** page, create two short-lived keys. Under
@@ -88,9 +128,9 @@ Pause writes, configuration changes and credential changes. With Core 0.9.1
 running, wait for the workers to start and check readiness.
 
 ```sh
-"$PREVIOUS/bin/toolframe-core" --home "$APP" status --check --json
-"$PREVIOUS/bin/toolframe-core" --home "$APP" plugin status fastmcp --check --json
-"$PREVIOUS/bin/toolframe-core" --home "$APP" plugin status entry-register --check --json
+"$OLD" --home "$APP" status --check --json
+"$OLD" --home "$APP" plugin status fastmcp --check --json
+"$OLD" --home "$APP" plugin status entry-register --check --json
 ```
 
 Record the application ID, origin, bindings, required capabilities, MCP
@@ -118,9 +158,9 @@ Streamable HTTP connection to the running app for each command. Core 0.9.1
 has no `mcp` subcommand.
 
 ```sh
-"$NEXT/bin/toolframe-core" --home "$APP" mcp list --json
-"$NEXT/bin/toolframe-core" --home "$APP" mcp describe entry-register__list_entries --json
-printf '%s\n' '{}' | "$NEXT/bin/toolframe-core" --home "$APP" mcp call entry-register__list_entries --stdin --json
+"$NEW" --home "$APP" mcp list --json
+"$NEW" --home "$APP" mcp describe entry-register__list_entries --json
+printf '%s\n' '{}' | "$NEW" --home "$APP" mcp call entry-register__list_entries --stdin --json
 ```
 
 Record the tool name, schema, default limit of 50 and result. Match a known
@@ -153,16 +193,16 @@ and undo revocations.
 Keep `toolframe.toml` unchanged. Start the new Core against the original home.
 
 ```sh
-"$NEXT/bin/toolframe-core" --home "$APP" serve
+"$NEW" --home "$APP" serve
 ```
 
 In the second terminal, run the checks below and repeat the MCP and Dashboard
 checks from step 2.
 
 ```sh
-"$NEXT/bin/toolframe-core" --home "$APP" status --check --json
-"$NEXT/bin/toolframe-core" --home "$APP" plugin status fastmcp --check --json
-"$NEXT/bin/toolframe-core" --home "$APP" context --tool entry-register__list_entries --json
+"$NEW" --home "$APP" status --check --json
+"$NEW" --home "$APP" plugin status fastmcp --check --json
+"$NEW" --home "$APP" context --tool entry-register__list_entries --json
 ```
 
 Expect `presentations.mcp.plugin_id` to be `fastmcp`. The management
@@ -205,13 +245,13 @@ session_idle_timeout = 300
 Start Core, then run the status commands in the second terminal.
 
 ```sh
-"$NEXT/bin/toolframe-core" --home "$APP" serve
+"$NEW" --home "$APP" serve
 ```
 
 ```sh
-"$NEXT/bin/toolframe-core" --home "$APP" status --check --json
-"$NEXT/bin/toolframe-core" --home "$APP" plugin status mcp --check --json
-"$NEXT/bin/toolframe-core" --home "$APP" plugin status entry-register --check --json
+"$NEW" --home "$APP" status --check --json
+"$NEW" --home "$APP" plugin status mcp --check --json
+"$NEW" --home "$APP" plugin status entry-register --check --json
 ```
 
 Require a ready app with the original ID and `presentations.mcp.plugin_id`
@@ -222,9 +262,9 @@ Entry Register still publishes just its existing tool. Resume writes only
 after these checks pass.
 
 On a disposable rehearsal app, you can now try the
-[reading list](../examples/reading-list/README.md). Remove it and revoke its
-test keys afterward. Withdraw any declarations that require the new provider
-before returning to FastMCP.
+[reading list](../examples/reading-list/README.md). Set `TF="$NEW"` for its
+commands. Remove the example and revoke its test keys afterward. Withdraw
+any declarations that require the new provider before returning to FastMCP.
 
 ## 5. Restore Core 0.9.1 and FastMCP
 
@@ -244,7 +284,7 @@ override. Reconcile any writes and credential changes since the snapshot,
 especially revocations, before reopening access.
 
 ```sh
-"$PREVIOUS/bin/toolframe-core" --home "$APP" serve
+"$OLD" --home "$APP" serve
 ```
 
 Repeat the readiness, MCP and Dashboard checks in step 2 with fresh sessions.
